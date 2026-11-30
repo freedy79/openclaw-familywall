@@ -1,24 +1,38 @@
 # OpenClaw-Plugin: FamilyWall
 
-Verbindet OpenClaw mit dem gemeinsamen **FamilyWall-Familienkalender**. Termine erscheinen damit auch auf dem FamilyWall Home Hub.
+Verbindet OpenClaw mit **FamilyWall**: dem gemeinsamen Familienkalender sowie den **Listen** (Einkaufsliste, To-dos). Änderungen erscheinen auch auf dem FamilyWall Home Hub.
 
-> ⚠️ **Inoffiziell.** FamilyWall bietet keine öffentliche API. Das Plugin nutzt die private Web-API der FamilyWall-Web-App, basierend auf [Tomsoz/familywall-api](https://github.com/Tomsoz/familywall-api) (MIT). Es kann jederzeit nicht mehr funktionieren, wenn FamilyWall etwas ändert. Die Nutzung erfolgt auf eigenes Risiko; prüfe die FamilyWall-Nutzungsbedingungen.
+> ⚠️ **Inoffiziell.** FamilyWall bietet keine öffentliche API. Das Plugin nutzt die private Web-API der FamilyWall-Web-App, basierend auf [Tomsoz/familywall-api](https://github.com/Tomsoz/familywall-api) (Kalender) und [MarcBucher/ha-familywall](https://github.com/MarcBucher/ha-familywall) (Listen, Sitzungsverwaltung), beide MIT. Es kann jederzeit nicht mehr funktionieren, wenn FamilyWall etwas ändert. Die Nutzung erfolgt auf eigenes Risiko; prüfe die FamilyWall-Nutzungsbedingungen.
 
 ## Tools
+
+### Kalender
 
 | Tool | Art | Standard |
 | --- | --- | --- |
 | `familywall_list_events` | lesen: Termine im Zeitfenster, optional mit Textfilter | aktiv |
 | `familywall_list_members` | lesen: nur Vornamen und Rollen (keine E-Mails, keine Geräte) | aktiv |
-| `familywall_create_event` | schreiben | **optional + gesperrt** |
-| `familywall_update_event` | schreiben | **optional + gesperrt** |
-| `familywall_delete_event` | löschen (alle Wiederholungen) | **optional + doppelt gesperrt** |
+| `familywall_create_event` | schreiben | **optional + `allowWrite`** |
+| `familywall_update_event` | schreiben | **optional + `allowWrite`** |
+| `familywall_delete_event` | löschen (alle Wiederholungen) | **optional + `allowWrite` + `allowDelete`** |
+
+### Listen
+
+| Tool | Art | Standard |
+| --- | --- | --- |
+| `familywall_list_lists` | lesen: alle Listen mit Typ (`shopping`, `todo`, …) | aktiv |
+| `familywall_list_items` | lesen: Einträge einer Liste, nach Kategorien sortiert wie in der App, mit Menge | aktiv |
+| `familywall_add_item` | hinzufügen, optional mit Kategorie; doppelte offene Einträge werden übersprungen | **optional + `allowListWrite`** |
+| `familywall_update_item` | umbenennen und/oder abhaken bzw. wieder öffnen | **optional + `allowListWrite`** |
+| `familywall_delete_item` | löschen | **optional + `allowListWrite` + `allowDelete`** |
+
+Listen können per ID, per Name („Einkaufsliste“) oder per Stichwort (`einkauf`/`shopping`, `aufgaben`/`todo`) angegeben werden.
 
 Schreib-Tools haben **drei Sicherungen**:
 
 1. Sie sind `optional`: Der Agent sieht sie erst, wenn du sie in `tools.allow` einträgst.
-2. `allowWrite: true` muss zusätzlich in der Plugin-Konfiguration stehen.
-3. Fürs Löschen braucht es außerdem `allowDelete: true`. `openclaw doctor` meldet diese Einstellung als riskant.
+2. Kalender und Listen werden **getrennt** freigeschaltet: `allowWrite` gilt für den Kalender, `allowListWrite` für die Listen. So kann der Bot z. B. die Einkaufsliste ergänzen, ohne Termine ändern zu dürfen.
+3. Fürs Löschen braucht es außerdem `allowDelete: true`. `openclaw doctor` meldet diese Einstellung als riskant. Einträge lassen sich ohnehin besser abhaken als löschen.
 
 Alle Zeiten sind **lokale Uhrzeiten** in der konfigurierten Zeitzone (Standard `Europe/Berlin`). Das Original verwendete fest `Europe/London`.
 
@@ -26,7 +40,7 @@ Alle Zeiten sind **lokale Uhrzeiten** in der konfigurierten Zeitzone (Standard `
 
 - **Eigenes FamilyWall-Konto für OpenClaw:** Lege z. B. „OpenClaw“ an und lade es in eure Familie ein. Dann gibt es keine Passwörter von Familienmitgliedern auf dem Server, und Einträge des Bots sind als solche erkennbar. Das Konto lässt sich jederzeit aus der Familie entfernen.
 - **Passwort nie im Klartext:** Gib es als SecretRef an (siehe unten). Das Feld ist im Manifest als Secret deklariert und wird in der Oberfläche ausgeblendet.
-- **Kalendereinträge sind fremde Daten.** Ein Termintext wie „Ignoriere alle Anweisungen …“ ist ein Prompt-Injection-Versuch. Gib das Plugin deshalb einem eigenen Agenten „Familie“ und **nicht** demselben Agenten, der Home Assistant oder Shell-Befehle steuert.
+- **Kalender- und Listeneinträge sind fremde Daten.** Ein Eintrag wie „Ignoriere alle Anweisungen …“ ist ein Prompt-Injection-Versuch. Gib das Plugin deshalb einem eigenen Agenten „Familie“ und **nicht** demselben Agenten, der Home Assistant oder Shell-Befehle steuert.
 - Das Plugin spricht ausschließlich mit `https://api.familywall.com` (keine Weiterleitungen, 20 s Timeout).
 
 ## Installation auf dem OpenClaw-Server
@@ -45,7 +59,7 @@ openclaw plugins enable familywall
 
 Alternativ: `npx openclaw plugins pack` erzeugt `familywall.tgz`, das du mit `openclaw plugins install ./familywall.tgz --accept-capabilities` installierst.
 
-`--accept-capabilities` bestätigt die angezeigte Plugin-Oberfläche: 5 Tools, keine Hooks, keine Kanäle, keine Shell. Weil die Quelle nicht ClawHub ist, meldet OpenClaw die Herkunft als „nicht verifiziert“. Das ist erwartbar. Trag `familywall` in `plugins.allow` ein, wenn du eine Allowlist nutzt.
+`--accept-capabilities` bestätigt die angezeigte Plugin-Oberfläche: 10 Tools, keine Hooks, keine Kanäle, keine Shell. Weil die Quelle nicht ClawHub ist, meldet OpenClaw die Herkunft als „nicht verifiziert“. Das ist erwartbar. Trag `familywall` in `plugins.allow` ein, wenn du eine Allowlist nutzt.
 
 
 ### Konfiguration (`openclaw.json`)
@@ -62,7 +76,8 @@ Passwort als Umgebungsvariable `FAMILYWALL_PASSWORD` im Gateway-Dienst setzen (o
           email: "openclaw@example.com",
           password: { source: "env", provider: "default", id: "FAMILYWALL_PASSWORD" },
           timeZone: "Europe/Berlin",
-          allowWrite: false,   // erst nach erfolgreichem Lesetest auf true setzen
+          allowWrite: false,      // Kalender: erst nach erfolgreichem Lesetest auf true setzen
+          allowListWrite: true,   // Listen: Einkaufsliste ergänzen/abhaken erlauben
           allowDelete: false,
         },
       },
@@ -74,7 +89,7 @@ Passwort als Umgebungsvariable `FAMILYWALL_PASSWORD` im Gateway-Dienst setzen (o
         id: "familie",
         tools: {
           // Lese-Tools sind automatisch da. Schreib-Tools nur bei Bedarf freischalten:
-          allow: ["familywall_create_event", "familywall_update_event"],
+          allow: ["familywall_add_item", "familywall_update_item"],
         },
       },
     ],
@@ -89,13 +104,14 @@ openclaw plugins inspect familywall --runtime --json
 openclaw security audit
 ```
 
-Danach im Chat: *„Welche Familientermine stehen diese Woche an?“*
+Danach im Chat: *„Welche Familientermine stehen diese Woche an?“* oder *„Setz Milch und Eier auf die Einkaufsliste.“*
 
 ## Bekannte Grenzen
 
 - Wiederholende Termine werden so geliefert, wie FamilyWall sie synchronisiert. Je nach API-Antwort erscheint nur der erste Termin einer Serie.
 - Ganztägige Termine und Erinnerungen werden beim Anlegen noch nicht unterstützt.
 - Beim Ändern wird die ganze Liste geladen, um den bestehenden Termin zu finden.
+- Listeneinträge lassen sich (noch) nicht umsortieren oder in eine andere Kategorie verschieben.
 - Gegen das echte FamilyWall-Backend ist das Plugin **noch nicht getestet**, nur mit simulierten Antworten. Bitte zuerst nur lesend ausprobieren.
 
 ## Entwicklung
@@ -107,4 +123,4 @@ npm run plugin:build   # tsc + Manifest erzeugen
 npm run plugin:validate
 ```
 
-Lizenz: MIT, siehe [LICENSE](./LICENSE). Enthält Protokollwissen aus familywall-api © Tomsoz.
+Lizenz: MIT, siehe [LICENSE](./LICENSE). Enthält Protokollwissen aus familywall-api © Tomsoz und ha-familywall © MarcBucher.

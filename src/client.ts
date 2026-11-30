@@ -1,7 +1,11 @@
 // FamilyWall web API client.
-// Protocol derived from https://github.com/Tomsoz/familywall-api (MIT, (c) Tomsoz),
-// which itself ports https://github.com/ryanhunt/familywall-api.
+// Protocol knowledge derived from (all MIT):
+//   https://github.com/Tomsoz/familywall-api (calendar, (c) Tomsoz)
+//   https://github.com/MarcBucher/ha-familywall (lists, session handling, (c) MarcBucher)
+//   https://github.com/ryanhunt/familywall-api (original port)
 // This is FamilyWall's private web API; it is undocumented and may change without notice.
+
+import { parseCategories, parseItems, parseLists, type FwCategory, type FwItem, type FwList } from "./lists.js";
 
 export const DEFAULT_BASE_URL = "https://api.familywall.com/api";
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -46,7 +50,10 @@ export interface RawMember {
 }
 
 interface Session {
-  jsessionid: string;
+  csrf: string;
+  // All cookies, not just JSESSIONID: FamilyWall's AWS load balancer sets AWSALB stickiness
+  // cookies; without them later calls hit a backend that does not know the session (NOAUTHENT).
+  cookies: Map<string, string>;
   familyId: string;
   members: RawMember[];
 }
@@ -76,6 +83,8 @@ export class FamilyWallClient {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
+
+  // ---- Calendar ----
 
   async listEvents(signal?: AbortSignal): Promise<RawEvent[]> {
     const result = await this.call<{ updatedCreated?: RawEvent[] }>(
@@ -117,6 +126,58 @@ export class FamilyWallClient {
     return (await this.ensureSession(signal)).members;
   }
 
+  // ---- Lists (shopping, to-do, ...) ----
+
+  async getLists(signal?: AbortSignal): Promise<FwList[]> {
+    return parseLists(await this.call<unknown>("taskgettasklists", () => ({ partnerScope: "Family" }), signal));
+  }
+
+  async getItems(listId: string, signal?: AbortSignal): Promise<FwItem[]> {
+    return parseItems(
+      await this.call<unknown>("tasklist", () => ({ partnerScope: "Family", a00listId: listId }), signal),
+    );
+  }
+
+  async getCategories(list: FwList, signal?: AbortSignal): Promise<FwCategory[]> {
+    if (!list.rawType) return [];
+    const result = await this.call<unknown>(
+      "taskcategorylist",
+      () => ({
+        partnerScope: "Family",
+        a00tasklistType: list.rawType!,
+        a00locale: "de",
+        a00filterTasklistId: list.id,
+      }),
+      signal,
+    );
+    return parseCategories(result, list.id);
+  }
+
+  // The web app uses taskcreate2/taskupdate2 because plain taskcreate ignores the list id.
+  async addItem(listId: string, text: string, categoryId?: string, signal?: AbortSignal): Promise<void> {
+    const body: FormBody = { partnerScope: "Family", a00taskListId: listId, a00text: text };
+    if (categoryId) body.a00taskCategoryId = categoryId;
+    await this.call("taskcreate2", () => body, signal);
+  }
+
+  async renameItem(listId: string, itemId: string, text: string, signal?: AbortSignal): Promise<void> {
+    await this.call(
+      "taskupdate2",
+      () => ({ partnerScope: "Family", a00taskId: itemId, a00metaId: itemId, a00taskListId: listId, a00text: text }),
+      signal,
+    );
+  }
+
+  async setItemCompleted(itemId: string, completed: boolean, signal?: AbortSignal): Promise<void> {
+    await this.call("taskmark", () => ({ partnerScope: "Family", a00taskId: itemId, a00complete: completed }), signal);
+  }
+
+  async deleteItem(itemId: string, signal?: AbortSignal): Promise<void> {
+    await this.call("taskdelete", () => ({ partnerScope: "Family", a00taskId: itemId }), signal);
+  }
+
+  // ---- Internals ----
+
   private eventBody(event: EventInput): FormBody {
     return {
       partnerScope: "Family",
@@ -143,12 +204,12 @@ export class FamilyWallClient {
   private async call<T>(endpoint: string, body: (s: Session) => FormBody, signal?: AbortSignal): Promise<T> {
     let session = await this.ensureSession(signal);
     try {
-      return unwrap<T>(await this.post(endpoint, body(session), session.jsessionid, signal), endpoint);
+      return unwrap<T>(await this.post(endpoint, body(session), session, signal), endpoint);
     } catch (error) {
       if (!(error instanceof FamilyWallError && error.authFailure)) throw error;
       this.session = null;
       session = await this.ensureSession(signal);
-      return unwrap<T>(await this.post(endpoint, body(session), session.jsessionid, signal), endpoint);
+      return unwrap<T>(await this.post(endpoint, body(session), session, signal), endpoint);
     }
   }
 
@@ -163,6 +224,7 @@ export class FamilyWallClient {
   }
 
   private async login(signal?: AbortSignal, attempt = 0): Promise<Session> {
+    const session: Session = { csrf: "", cookies: new Map(), familyId: "", members: [] };
     const response = await this.request(
       "log2in",
       {
@@ -173,26 +235,32 @@ export class FamilyWallClient {
         a00identifier: this.options.email,
         a00password: this.options.password,
       },
-      null,
+      session,
       signal,
     );
-    const jsessionid = extractJsessionId(response.headers);
-    await response.body?.cancel();
-    if (!response.ok || !jsessionid) {
-      // The upstream library observed sporadic logins without a session cookie and retries.
-      if (response.ok && attempt < 1) return this.login(signal, attempt + 1);
+    const json = await response.json().catch(() => null);
+    const a00 = (json as { a00?: unknown } | null)?.a00;
+    const apiError = callError(a00);
+    if (a00 && apiError && apiError !== "response without result") {
+      throw new FamilyWallError(`FamilyWall login failed: ${apiError}`, true);
+    }
+    const tokenCsrf = (a00 as { r?: { r?: { tokenCsrf?: unknown } } } | undefined)?.r?.r?.tokenCsrf;
+    session.csrf = (typeof tokenCsrf === "string" && tokenCsrf) || session.cookies.get("JSESSIONID") || "";
+    if (!response.ok || !session.csrf) {
+      // ha-familywall observed sporadic logins without a session and retries.
+      if (response.ok && attempt < 2) return this.login(signal, attempt + 1);
       throw new FamilyWallError("FamilyWall login failed. Check email and password.", true);
     }
 
     // The official web app marks the session as a web session before using it.
-    await this.post("webset", { partnerScope: "Family", var: "a", value: "t" }, jsessionid, signal);
-    await this.post("webget", { partnerScope: "Family", var: "a" }, jsessionid, signal);
+    await this.post("webset", { partnerScope: "Family", var: "a", value: "t" }, session, signal);
+    await this.post("webget", { partnerScope: "Family", var: "a" }, session, signal);
 
     const all = unwrap<{ family_id?: string; members?: RawMember[] }>(
       await this.post(
         "accgetallfamily",
         { partnerScope: "Family", a01call: "prfgetProfiles", a02call: "famlistfamily" },
-        jsessionid,
+        session,
         signal,
       ),
       "accgetallfamily",
@@ -200,11 +268,13 @@ export class FamilyWallClient {
     if (!all?.family_id) {
       throw new FamilyWallError("FamilyWall login succeeded but no family was found for this account.");
     }
-    return { jsessionid, familyId: all.family_id, members: all.members ?? [] };
+    session.familyId = all.family_id;
+    session.members = all.members ?? [];
+    return session;
   }
 
-  private async post(endpoint: string, body: FormBody, jsessionid: string, signal?: AbortSignal): Promise<unknown> {
-    const response = await this.request(endpoint, body, jsessionid, signal);
+  private async post(endpoint: string, body: FormBody, session: Session, signal?: AbortSignal): Promise<unknown> {
+    const response = await this.request(endpoint, body, session, signal);
     if (response.status === 401 || response.status === 403) {
       throw new FamilyWallError(`FamilyWall rejected the session (${response.status}).`, true);
     }
@@ -218,12 +288,7 @@ export class FamilyWallClient {
     }
   }
 
-  private async request(
-    endpoint: string,
-    body: FormBody,
-    jsessionid: string | null,
-    signal?: AbortSignal,
-  ): Promise<Response> {
+  private async request(endpoint: string, body: FormBody, session: Session, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = {
       accept: "application/json, text/javascript, */*; q=0.01",
       "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
@@ -231,42 +296,58 @@ export class FamilyWallClient {
       referer: "https://www.familywall.com/",
       "user-agent": USER_AGENT,
     };
-    if (jsessionid) {
-      headers.tokencsrf = jsessionid;
-      headers.cookie = `JSESSIONID=${jsessionid}`;
+    if (session.csrf) headers.tokencsrf = session.csrf;
+    if (session.cookies.size) {
+      headers.cookie = [...session.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
     }
     const timeout = AbortSignal.timeout(this.timeoutMs);
-    return this.fetchImpl(`${this.baseUrl}/${endpoint}`, {
+    const response = await this.fetchImpl(`${this.baseUrl}/${endpoint}`, {
       method: "POST",
       headers,
       body: new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])).toString(),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: "error",
     });
+    storeCookies(response.headers, session.cookies);
+    return response;
   }
 }
 
-function extractJsessionId(headers: Headers): string | null {
-  const cookies = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : [headers.get("set-cookie") ?? ""];
-  for (const cookie of cookies) {
-    const match = /(?:^|[\s,;])JSESSIONID=([^;,\s]+)/.exec(cookie);
-    if (match) return match[1];
+function storeCookies(headers: Headers, jar: Map<string, string>): void {
+  const raw =
+    typeof headers.getSetCookie === "function"
+      ? headers.getSetCookie()
+      : (headers.get("set-cookie") ?? "").split(/,(?=\s*[A-Za-z0-9_.-]+=)/);
+  for (const cookie of raw) {
+    const match = /^\s*([^=;\s]+)=([^;]*)/.exec(cookie);
+    if (!match) continue;
+    if (match[2]) jar.set(match[1], match[2]);
+    else jar.delete(match[1]);
   }
+}
+
+// Each sub-call result looks like { r: { r: <value> } }; failures carry "ex" or "un" (possibly nested).
+function callError(call: unknown): string | null {
+  if (!call || typeof call !== "object") return "malformed response";
+  const c = call as Record<string, unknown>;
+  for (const key of ["ex", "un"]) {
+    if (key in c) {
+      let err = c[key];
+      while (err && typeof err === "object" && typeof (err as Record<string, unknown>)[key] === "object") {
+        err = (err as Record<string, unknown>)[key];
+      }
+      const message = err && typeof err === "object" ? (err as Record<string, unknown>).message : err;
+      return String(message ?? "unknown error").slice(0, 200);
+    }
+  }
+  if (!c.r || typeof c.r !== "object") return "response without result";
   return null;
 }
 
-// FamilyWall wraps each sub-call result as { a00: { r: { r: <value> } } }; anything else is treated as an error.
 function unwrap<T>(json: unknown, endpoint: string): T {
-  const a00 = (json as { a00?: { r?: { r?: unknown }; ex?: unknown } } | null)?.a00;
-  if (a00?.r && "r" in a00.r) return a00.r.r as T;
-  const detail = describeError(a00?.ex ?? json);
-  const authFailure = /auth|login|session|logged|csrf|forbidden/i.test(detail);
-  throw new FamilyWallError(`FamilyWall ${endpoint} returned an error${detail ? `: ${detail}` : ""}.`, authFailure);
-}
-
-function describeError(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
-  const v = value as Record<string, unknown>;
-  const text = [v.message, v.code, v.errorCode, v.type].filter((x) => typeof x === "string").join(" ");
-  return text.slice(0, 200);
+  const a00 = (json as { a00?: unknown } | null)?.a00;
+  const error = callError(a00);
+  if (!error) return (a00 as { r: { r?: unknown } }).r.r as T;
+  const authFailure = /auth|login|session|logged|csrf|forbidden/i.test(error);
+  throw new FamilyWallError(`FamilyWall ${endpoint} returned an error: ${error}.`, authFailure);
 }

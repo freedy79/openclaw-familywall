@@ -1,8 +1,8 @@
 {
   "id": "familywall",
   "name": "FamilyWall",
-  "description": "Read and (optionally) manage the shared FamilyWall family calendar.",
-  "version": "0.1.0",
+  "description": "Read and (optionally) manage the shared FamilyWall family calendar and lists.",
+  "version": "0.2.0",
   "configSchema": {
     "type": "object",
     "properties": {
@@ -20,11 +20,15 @@
       },
       "allowWrite": {
         "type": "boolean",
-        "description": "Allow creating and updating events. Default false (read-only)."
+        "description": "Allow creating and updating calendar events. Default false (read-only)."
+      },
+      "allowListWrite": {
+        "type": "boolean",
+        "description": "Allow adding, renaming and checking off list items (shopping/to-do). Default false."
       },
       "allowDelete": {
         "type": "boolean",
-        "description": "Additionally allow deleting events. Requires allowWrite. Default false."
+        "description": "Additionally allow deleting events (needs allowWrite) or list items (needs allowListWrite)."
       }
     },
     "additionalProperties": false
@@ -61,7 +65,12 @@
       "familywall_list_members",
       "familywall_create_event",
       "familywall_update_event",
-      "familywall_delete_event"
+      "familywall_delete_event",
+      "familywall_list_lists",
+      "familywall_list_items",
+      "familywall_add_item",
+      "familywall_update_item",
+      "familywall_delete_item"
     ]
   },
   "toolMetadata": {
@@ -72,6 +81,15 @@
       "optional": true
     },
     "familywall_delete_event": {
+      "optional": true
+    },
+    "familywall_add_item": {
+      "optional": true
+    },
+    "familywall_update_item": {
+      "optional": true
+    },
+    "familywall_delete_item": {
       "optional": true
     }
   }
