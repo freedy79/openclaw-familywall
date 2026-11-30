@@ -2,7 +2,23 @@
 
 Verbindet OpenClaw mit **FamilyWall**: dem gemeinsamen Familienkalender sowie den **Listen** (Einkaufsliste, To-dos). Änderungen erscheinen auch auf dem FamilyWall Home Hub.
 
-> ⚠️ **Inoffiziell.** FamilyWall bietet keine öffentliche API. Das Plugin nutzt die private Web-API der FamilyWall-Web-App, basierend auf [Tomsoz/familywall-api](https://github.com/Tomsoz/familywall-api) (Kalender) und [MarcBucher/ha-familywall](https://github.com/MarcBucher/ha-familywall) (Listen, Sitzungsverwaltung), beide MIT. Es kann jederzeit nicht mehr funktionieren, wenn FamilyWall etwas ändert. Die Nutzung erfolgt auf eigenes Risiko; prüfe die FamilyWall-Nutzungsbedingungen.
+> ✅ **Empfehlung: zuerst den offiziellen FamilyWall-MCP-Server nutzen.** FamilyWall betreibt unter `https://mcp.familywall.com/mcp` einen offiziellen MCP-Server ([Hilfeartikel](https://support.familywall.com/en/support/solutions/articles/47001308120-connect-familywall-to-your-ai-assistant)). Er bietet Kalender inkl. Serienterminen, Listen, Mahlzeiten und Rezepte. Die Anmeldung läuft über OAuth mit Freigabebildschirm, es liegt **kein FamilyWall-Passwort auf dem Server**, und die Verbindung läuft nach 90 Tagen ab. Voraussetzung ist FamilyWall Premium.
+>
+> ```json5
+> mcp: { servers: { familywall: {
+>   url: "https://mcp.familywall.com/mcp",
+>   transport: "streamable-http",
+>   auth: "oauth",
+>   oauth: { scope: "familywall" },
+> }}}
+> ```
+>
+> Danach `openclaw mcp login familywall` ausführen (oder den Agenten im Direktchat bitten, sich zu verbinden) und `openclaw mcp probe familywall` zum Anzeigen der Tools. Mit `toolFilter` lassen sich z. B. Lösch-Tools ausblenden.
+> Offiziell nennt FamilyWall bisher nur ChatGPT. Der Server unterstützt aber laut seinen öffentlichen OAuth-Metadaten dynamische Client-Registrierung, also auch andere MCP-Clients. Mit OpenClaw ist das noch ungetestet.
+>
+> **Dieses Plugin ist der Fallback**, falls der offizielle Weg mit OpenClaw nicht funktioniert.
+
+> ⚠️ **Inoffiziell.** Das Plugin nutzt die private Web-API der FamilyWall-Web-App, basierend auf [Tomsoz/familywall-api](https://github.com/Tomsoz/familywall-api) (Kalender) und [MarcBucher/ha-familywall](https://github.com/MarcBucher/ha-familywall) (Listen, Sitzungsverwaltung), beide MIT. Es kann jederzeit nicht mehr funktionieren, wenn FamilyWall etwas ändert. Die Nutzung erfolgt auf eigenes Risiko; prüfe die FamilyWall-Nutzungsbedingungen.
 
 ## Tools
 
@@ -108,11 +124,14 @@ Danach im Chat: *„Welche Familientermine stehen diese Woche an?“* oder *„S
 
 ## Bekannte Grenzen
 
-- Wiederholende Termine werden so geliefert, wie FamilyWall sie synchronisiert. Je nach API-Antwort erscheint nur der erste Termin einer Serie.
+- **Wiederholende Termine:** Das Plugin liest über `evtsync` und erhält dabei vermutlich nur den Ursprungstermin einer Serie. Laut [familywall-mcp](https://github.com/ryanhunt/familywall-mcp) (live geprüft) liefert `evtlistinterval` die einzelnen Vorkommen. Das ist hier noch nicht umgesetzt.
+- **Ganztägige Termine** kommen als `00:00Z`–`23:59Z` und werden vom Plugin noch in die lokale Zeitzone umgerechnet. Dadurch erscheinen sie um die Zeitverschiebung versetzt.
 - Ganztägige Termine und Erinnerungen werden beim Anlegen noch nicht unterstützt.
 - Beim Ändern wird die ganze Liste geladen, um den bestehenden Termin zu finden.
-- Listeneinträge lassen sich (noch) nicht umsortieren oder in eine andere Kategorie verschieben.
+- Listeneinträge lassen sich (noch) nicht umsortieren oder in eine andere Kategorie verschieben. Mengenangaben liefert FamilyWall laut familywall-mcp beim Lesen nicht zurück.
 - Gegen das echte FamilyWall-Backend ist das Plugin **noch nicht getestet**, nur mit simulierten Antworten. Bitte zuerst nur lesend ausprobieren.
+
+Weitere Protokoll-Details mit Prüfstand: [familywall-mcp/docs/contracts](https://github.com/ryanhunt/familywall-mcp/tree/main/docs/contracts) (MIT).
 
 ## Entwicklung
 
