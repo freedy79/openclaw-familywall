@@ -1,0 +1,78 @@
+{
+  "id": "familywall",
+  "name": "FamilyWall",
+  "description": "Read and (optionally) manage the shared FamilyWall family calendar.",
+  "version": "0.1.0",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "email": {
+        "type": "string",
+        "description": "FamilyWall login email. Falls back to FAMILYWALL_EMAIL."
+      },
+      "password": {
+        "type": "string",
+        "description": "FamilyWall password (use a SecretRef). Falls back to FAMILYWALL_PASSWORD."
+      },
+      "timeZone": {
+        "type": "string",
+        "description": "IANA time zone for event times. Default Europe/Berlin."
+      },
+      "allowWrite": {
+        "type": "boolean",
+        "description": "Allow creating and updating events. Default false (read-only)."
+      },
+      "allowDelete": {
+        "type": "boolean",
+        "description": "Additionally allow deleting events. Requires allowWrite. Default false."
+      }
+    },
+    "additionalProperties": false
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "uiHints": {
+    "password": {
+      "label": "FamilyWall password",
+      "sensitive": true
+    }
+  },
+  "configContracts": {
+    "secretInputs": {
+      "paths": [
+        {
+          "path": "password",
+          "expected": "string",
+          "ownerKind": "capability"
+        }
+      ]
+    },
+    "dangerousFlags": [
+      {
+        "path": "allowDelete",
+        "equals": true
+      }
+    ]
+  },
+  "contracts": {
+    "tools": [
+      "familywall_list_events",
+      "familywall_list_members",
+      "familywall_create_event",
+      "familywall_update_event",
+      "familywall_delete_event"
+    ]
+  },
+  "toolMetadata": {
+    "familywall_create_event": {
+      "optional": true
+    },
+    "familywall_update_event": {
+      "optional": true
+    },
+    "familywall_delete_event": {
+      "optional": true
+    }
+  }
+}
